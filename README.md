@@ -24,12 +24,6 @@ Production-ready, multi-tenant HTTP REST API for Kaveri Stays, built on top of F
 ### Environment Variables
 Create a `.env` file in the project root:
 
-```env
-DATABASE_URL=postgresql://postgres:postgres@localhost:5432/kaveri
-SECRET_KEY=b8f3e098a5e9f5a7c36a43924f1dcbf25c34e8e45318db9e1e23f9905fa815e2
-ALGORITHM=HS256
-ACCESS_TOKEN_EXPIRE_MINUTES=15
-
 **3. Database Migration & Initialization Order**
 Run the SQL migration scripts in order against the kaveri database:
 
