@@ -1,0 +1,340 @@
+{
+  "info": {
+    "name": "Kaveri Stays API",
+    "schema": "https://schema.getpostman.com/json/collection/v2.1.0/collection.json"
+  },
+  "auth": {
+    "type": "bearer",
+    "bearer": [
+      {
+        "key": "token",
+        "value": "{{access_token}}",
+        "type": "string"
+      }
+    ]
+  },
+  "item": [
+    {
+      "name": "Auth",
+      "item": [
+        {
+          "name": "POST /auth/login",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "exec": [
+                  "pm.test(\"Status code is 200\", function () {",
+                  "    pm.response.to.have.status(200);",
+                  "});",
+                  "var jsonData = pm.response.json();",
+                  "if (jsonData.access_token) {",
+                  "    pm.environment.set(\"access_token\", jsonData.access_token);",
+                  "    pm.environment.set(\"refresh_token\", jsonData.refresh_token);",
+                  "}"
+                ],
+                "type": "text/javascript"
+              }
+            }
+          ],
+          "request": {
+            "auth": { "type": "noauth" },
+            "method": "POST",
+            "header": [{ "key": "Content-Type", "value": "application/json" }],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"email\": \"{{email}}\",\n  \"password\": \"{{password}}\"\n}"
+            },
+            "url": { "raw": "{{base_url}}/auth/login", "host": ["{{base_url}}"], "path": ["auth", "login"] }
+          }
+        },
+        {
+          "name": "GET /me",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "exec": [
+                  "pm.test(\"Status code is 200\", function () {",
+                  "    pm.response.to.have.status(200);",
+                  "});"
+                ],
+                "type": "text/javascript"
+              }
+            }
+          ],
+          "request": {
+            "method": "GET",
+            "url": { "raw": "{{base_url}}/me", "host": ["{{base_url}}"], "path": ["me"] }
+          }
+        }
+      ]
+    },
+    {
+      "name": "Take a Booking (E2E Flow)",
+      "item": [
+        {
+          "name": "1. Check Availability",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "exec": [
+                  "pm.test(\"Status code is 200\", function () {",
+                  "    pm.response.to.have.status(200);",
+                  "});",
+                  "var data = pm.response.json();",
+                  "if (data.items && data.items.length > 0) {",
+                  "    pm.environment.set(\"target_room_id\", data.items[0].room_id);",
+                  "}"
+                ],
+                "type": "text/javascript"
+              }
+            }
+          ],
+          "request": {
+            "auth": { "type": "noauth" },
+            "method": "GET",
+            "url": {
+              "raw": "{{base_url}}/properties/1/availability?from=2026-11-01&to=2026-11-05",
+              "host": ["{{base_url}}"],
+              "path": ["properties", "1", "availability"],
+              "query": [
+                { "key": "from", "value": "2026-11-01" },
+                { "key": "to", "value": "2026-11-05" }
+              ]
+            }
+          }
+        },
+        {
+          "name": "2. Create Booking",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "exec": [
+                  "pm.test(\"Status code is 201\", function () {",
+                  "    pm.response.to.have.status(201);",
+                  "});",
+                  "var data = pm.response.json();",
+                  "pm.environment.set(\"active_booking_id\", data.id);",
+                  "pm.environment.set(\"booking_total\", data.total_amount);"
+                ],
+                "type": "text/javascript"
+              }
+            }
+          ],
+          "request": {
+            "method": "POST",
+            "header": [{ "key": "Content-Type", "value": "application/json" }],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"room_id\": {{target_room_id}},\n  \"check_in\": \"2026-11-01\",\n  \"check_out\": \"2026-11-05\",\n  \"guests\": 2\n}"
+            },
+            "url": { "raw": "{{base_url}}/bookings", "host": ["{{base_url}}"], "path": ["bookings"] }
+          }
+        },
+        {
+          "name": "3. Record Full Payment",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "exec": [
+                  "pm.test(\"Status code is 200 or 201\", function () {",
+                  "    pm.expect(pm.response.code).to.be.oneOf([200, 201]);",
+                  "});"
+                ],
+                "type": "text/javascript"
+              }
+            }
+          ],
+          "request": {
+            "method": "POST",
+            "header": [
+              { "key": "Content-Type", "value": "application/json" },
+              { "key": "Idempotency-Key", "value": "pay-e2e-{{$guid}}" }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"amount\": \"{{booking_total}}\",\n  \"method\": \"upi\"\n}"
+            },
+            "url": {
+              "raw": "{{base_url}}/bookings/{{active_booking_id}}/payments",
+              "host": ["{{base_url}}"],
+              "path": ["bookings", "{{active_booking_id}}", "payments"]
+            }
+          }
+        },
+        {
+          "name": "4. Check-In Booking",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "exec": [
+                  "pm.test(\"Status code is 200\", function () {",
+                  "    pm.response.to.have.status(200);",
+                  "});"
+                ],
+                "type": "text/javascript"
+              }
+            }
+          ],
+          "request": {
+            "method": "POST",
+            "url": {
+              "raw": "{{base_url}}/bookings/{{active_booking_id}}/check-in",
+              "host": ["{{base_url}}"],
+              "path": ["bookings", "{{active_booking_id}}", "check-in"]
+            }
+          }
+        },
+        {
+          "name": "5. Check-Out Booking",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "exec": [
+                  "pm.test(\"Status code is 200\", function () {",
+                  "    pm.response.to.have.status(200);",
+                  "});"
+                ],
+                "type": "text/javascript"
+              }
+            }
+          ],
+          "request": {
+            "method": "POST",
+            "url": {
+              "raw": "{{base_url}}/bookings/{{active_booking_id}}/check-out",
+              "host": ["{{base_url}}"],
+              "path": ["bookings", "{{active_booking_id}}", "check-out"]
+            }
+          }
+        },
+        {
+          "name": "6. Leave Review",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "exec": [
+                  "pm.test(\"Status code is 201\", function () {",
+                  "    pm.response.to.have.status(201);",
+                  "});"
+                ],
+                "type": "text/javascript"
+              }
+            }
+          ],
+          "request": {
+            "method": "POST",
+            "header": [{ "key": "Content-Type", "value": "application/json" }],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"rating\": 5,\n  \"comment\": \"End-to-end booking flow automated successfully!\"\n}"
+            },
+            "url": {
+              "raw": "{{base_url}}/bookings/{{active_booking_id}}/review",
+              "host": ["{{base_url}}"],
+              "path": ["bookings", "{{active_booking_id}}", "review"]
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "Attacks & Guards",
+      "item": [
+        {
+          "name": "Attack 8.2: Register Account as Owner Role",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "exec": [
+                  "pm.test(\"Refuses role injection with 422 or ignores role to guest\", function () {",
+                  "    pm.expect(pm.response.code).to.be.oneOf([201, 422]);",
+                  "    if (pm.response.code === 201) {",
+                  "        pm.expect(pm.response.json().role).to.eql(\"guest\");",
+                  "    }",
+                  "});"
+                ],
+                "type": "text/javascript"
+              }
+            }
+          ],
+          "request": {
+            "auth": { "type": "noauth" },
+            "method": "POST",
+            "header": [{ "key": "Content-Type", "value": "application/json" }],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"email\": \"hacker_{{$timestamp}}@example.com\",\n  \"password\": \"password123\",\n  \"full_name\": \"Hacker\",\n  \"role\": \"owner\"\n}"
+            },
+            "url": { "raw": "{{base_url}}/auth/register", "host": ["{{base_url}}"], "path": ["auth", "register"] }
+          }
+        },
+        {
+          "name": "Attack 8.8: Client-Supplied Nightly Rate in Booking",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "exec": [
+                  "pm.test(\"Price tampering rejected with 422 or overridden by server rate\", function () {",
+                  "    pm.expect(pm.response.code).to.be.oneOf([201, 422]);",
+                  "    if (pm.response.code === 201) {",
+                  "        pm.expect(pm.response.json().total_amount).to.not.eql(\"1.00\");",
+                  "    }",
+                  "});"
+                ],
+                "type": "text/javascript"
+              }
+            }
+          ],
+          "request": {
+            "method": "POST",
+            "header": [{ "key": "Content-Type", "value": "application/json" }],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"room_id\": 2,\n  \"check_in\": \"2026-12-01\",\n  \"check_out\": \"2026-12-05\",\n  \"guests\": 1,\n  \"nightly_rate\": \"1.00\"\n}"
+            },
+            "url": { "raw": "{{base_url}}/bookings", "host": ["{{base_url}}"], "path": ["bookings"] }
+          }
+        },
+        {
+          "name": "Attack 8.9: Review While Not Checked-Out",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "exec": [
+                  "pm.test(\"Status code is 403 Forbidden\", function () {",
+                  "    pm.response.to.have.status(403);",
+                  "});"
+                ],
+                "type": "text/javascript"
+              }
+            }
+          ],
+          "request": {
+            "method": "POST",
+            "header": [{ "key": "Content-Type", "value": "application/json" }],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"rating\": 5,\n  \"comment\": \"Premature review attempt\"\n}"
+            },
+            "url": {
+              "raw": "{{base_url}}/bookings/1/review",
+              "host": ["{{base_url}}"],
+              "path": ["bookings", "1", "review"]
+            }
+          }
+        }
+      ]
+    }
+  ]
+}

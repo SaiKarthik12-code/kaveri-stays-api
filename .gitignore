@@ -1,0 +1,25 @@
+Set-Content -Path .gitignore -Value @"
+# Secrets & Configuration
+.env
+
+# Python Caches & Bytecode
+__pycache__/
+*.py[cod]
+*$py.class
+*.pyc
+
+# Test Runners & Coverage
+.pytest_cache/
+.coverage
+htmlcov/
+
+# Virtual Environments
+venv/
+.venv/
+env/
+
+# System Metadata
+.DS_Store
+Thumbs.db
+desktop.ini
+"@

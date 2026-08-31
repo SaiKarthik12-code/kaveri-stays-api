@@ -1,0 +1,954 @@
+openapi: 3.1.0
+info:
+  title: Kaveri Stays API
+  version: "1.0.0"
+  description: OpenAPI 3.1.0 specification for Kaveri Stays hotel management backend.
+
+servers:
+  - url: http://localhost:8000
+    description: Local development server
+
+security:
+  - bearerAuth: []
+
+tags:
+  - name: auth
+    description: Authentication, registration, and token lifecycle.
+  - name: properties
+    description: Property directory, rooms, and availability lookups.
+  - name: bookings
+    description: Booking lifecycle and state transitions.
+  - name: payments
+    description: Idempotent instalment payments.
+  - name: reviews
+    description: Post-checkout reviews.
+  - name: reports
+    description: Property performance and financial reporting.
+  - name: guests
+    description: Guest profiles (staff/manager/owner only).
+
+paths:
+  /auth/register:
+    post:
+      tags: [auth]
+      summary: Register a guest account
+      security: []
+      x-roles: [public]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/RegisterRequest' }
+      responses:
+        '201':
+          description: Account created successfully.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Me' }
+        '409': { $ref: '#/components/responses/Conflict' }
+        '422': { $ref: '#/components/responses/Unprocessable' }
+
+  /auth/login:
+    post:
+      tags: [auth]
+      summary: Login and obtain token pair
+      security: []
+      x-roles: [public]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/LoginRequest' }
+      responses:
+        '200':
+          description: Authenticated successfully.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/TokenPair' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '422': { $ref: '#/components/responses/Unprocessable' }
+        '429': { $ref: '#/components/responses/TooManyRequests' }
+
+  /auth/refresh:
+    post:
+      tags: [auth]
+      summary: Rotate refresh token
+      security: []
+      x-roles: [public]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/RefreshRequest' }
+      responses:
+        '200':
+          description: New token pair issued.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/TokenPair' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+
+  /auth/logout:
+    post:
+      tags: [auth]
+      summary: Revoke refresh token
+      x-roles: [guest, staff, manager, owner]
+      responses:
+        '204':
+          description: Revoked successfully.
+        '401': { $ref: '#/components/responses/Unauthorized' }
+
+  /me:
+    get:
+      tags: [auth]
+      summary: Get current authenticated user profile
+      x-roles: [guest, staff, manager, owner]
+      responses:
+        '200':
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Me' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+
+  /properties:
+    get:
+      tags: [properties]
+      summary: List all properties
+      security: []
+      x-roles: [public]
+      responses:
+        '200':
+          content:
+            application/json:
+              schema:
+                type: object
+                additionalProperties: false
+                required: [items]
+                properties:
+                  items:
+                    type: array
+                    items: { $ref: '#/components/schemas/Property' }
+
+  /properties/{property_id}:
+    get:
+      tags: [properties]
+      summary: Get property details
+      security: []
+      x-roles: [public]
+      parameters:
+        - $ref: '#/components/parameters/PropertyIdPath'
+      responses:
+        '200':
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Property' }
+        '404': { $ref: '#/components/responses/NotFound' }
+
+  /properties/{property_id}/rooms:
+    get:
+      tags: [properties]
+      summary: List all physical rooms for a property
+      x-roles: [staff, manager, owner]
+      parameters:
+        - $ref: '#/components/parameters/PropertyIdPath'
+        - $ref: '#/components/parameters/LimitParam'
+        - $ref: '#/components/parameters/OffsetParam'
+      responses:
+        '200':
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/RoomPage' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+
+  /properties/{property_id}/availability:
+    get:
+      tags: [properties]
+      summary: Search available rooms for a date range
+      security: []
+      x-roles: [public]
+      parameters:
+        - $ref: '#/components/parameters/PropertyIdPath'
+        - name: from
+          in: query
+          required: true
+          schema: { type: string, format: date }
+        - name: to
+          in: query
+          required: true
+          schema: { type: string, format: date }
+        - name: room_type
+          in: query
+          required: false
+          schema: { $ref: '#/components/schemas/RoomTypeName' }
+      responses:
+        '200':
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/AvailabilityResponse' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '422': { $ref: '#/components/responses/Unprocessable' }
+
+  /bookings:
+    get:
+      tags: [bookings]
+      summary: List bookings visible to caller
+      x-roles: [guest, staff, manager, owner]
+      parameters:
+        - name: property_id
+          in: query
+          schema: { type: integer }
+        - name: status
+          in: query
+          schema: { $ref: '#/components/schemas/BookingStatus' }
+        - name: guest_id
+          in: query
+          schema: { type: integer }
+        - name: from
+          in: query
+          schema: { type: string, format: date }
+        - name: to
+          in: query
+          schema: { type: string, format: date }
+        - name: sort
+          in: query
+          schema:
+            type: string
+            enum: [check_in, -check_in, created_at, -created_at, total_amount, -total_amount]
+            default: -check_in
+        - $ref: '#/components/parameters/LimitParam'
+        - $ref: '#/components/parameters/OffsetParam'
+      responses:
+        '200':
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/BookingPage' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '422': { $ref: '#/components/responses/Unprocessable' }
+
+    post:
+      tags: [bookings]
+      summary: Create a booking in a single transaction
+      x-roles: [guest, staff, manager, owner]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/BookingCreate' }
+      responses:
+        '201':
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Booking' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '409': { $ref: '#/components/responses/Conflict' }
+        '422': { $ref: '#/components/responses/Unprocessable' }
+
+  /bookings/{booking_id}:
+    get:
+      tags: [bookings]
+      summary: Get booking details by ID
+      x-roles: [guest, staff, manager, owner]
+      parameters:
+        - $ref: '#/components/parameters/BookingIdPath'
+      responses:
+        '200':
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Booking' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '404': { $ref: '#/components/responses/NotFound' }
+
+  /bookings/{booking_id}/check-in:
+    post:
+      tags: [bookings]
+      summary: Check in an arriving guest
+      x-roles: [staff, manager, owner]
+      parameters:
+        - $ref: '#/components/parameters/BookingIdPath'
+      responses:
+        '200':
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Booking' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '409': { $ref: '#/components/responses/IllegalTransition' }
+
+  /bookings/{booking_id}/check-out:
+    post:
+      tags: [bookings]
+      summary: Check out a departing guest
+      x-roles: [staff, manager, owner]
+      parameters:
+        - $ref: '#/components/parameters/BookingIdPath'
+      responses:
+        '200':
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Booking' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '409': { $ref: '#/components/responses/IllegalTransition' }
+
+  /bookings/{booking_id}/cancel:
+    post:
+      tags: [bookings]
+      summary: Cancel a confirmed booking
+      x-roles: [guest, staff, manager, owner]
+      parameters:
+        - $ref: '#/components/parameters/BookingIdPath'
+      responses:
+        '200':
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Booking' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '409': { $ref: '#/components/responses/IllegalTransition' }
+
+  /bookings/{booking_id}/no-show:
+    post:
+      tags: [bookings]
+      summary: Mark a confirmed booking as no-show
+      x-roles: [staff, manager, owner]
+      parameters:
+        - $ref: '#/components/parameters/BookingIdPath'
+      responses:
+        '200':
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Booking' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '409': { $ref: '#/components/responses/IllegalTransition' }
+
+  /bookings/{booking_id}/payments:
+    get:
+      tags: [payments]
+      summary: List all payments against a booking
+      x-roles: [guest, staff, manager, owner]
+      parameters:
+        - $ref: '#/components/parameters/BookingIdPath'
+      responses:
+        '200':
+          content:
+            application/json:
+              schema:
+                type: object
+                additionalProperties: false
+                required: [items, total_paid, balance]
+                properties:
+                  items:
+                    type: array
+                    items: { $ref: '#/components/schemas/Payment' }
+                  total_paid: { type: string }
+                  balance: { type: string }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '404': { $ref: '#/components/responses/NotFound' }
+
+    post:
+      tags: [payments]
+      summary: Record an instalment payment
+      x-roles: [guest, staff, manager, owner]
+      parameters:
+        - $ref: '#/components/parameters/BookingIdPath'
+        - $ref: '#/components/parameters/IdempotencyKey'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/PaymentCreate' }
+      responses:
+        '200':
+          description: Idempotent replay of existing payment.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Payment' }
+        '201':
+          description: New payment recorded.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Payment' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '409': { $ref: '#/components/responses/Conflict' }
+        '422': { $ref: '#/components/responses/Unprocessable' }
+
+  /bookings/{booking_id}/review:
+    post:
+      tags: [reviews]
+      summary: Submit a post-stay review
+      x-roles: [guest]
+      parameters:
+        - $ref: '#/components/parameters/BookingIdPath'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/ReviewCreate' }
+      responses:
+        '201':
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Review' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '409': { $ref: '#/components/responses/Conflict' }
+        '422': { $ref: '#/components/responses/Unprocessable' }
+
+  /properties/{property_id}/reviews:
+    get:
+      tags: [reviews]
+      summary: List public reviews for a property
+      security: []
+      x-roles: [public]
+      parameters:
+        - $ref: '#/components/parameters/PropertyIdPath'
+        - $ref: '#/components/parameters/LimitParam'
+        - $ref: '#/components/parameters/OffsetParam'
+      responses:
+        '200':
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/ReviewPage' }
+        '404': { $ref: '#/components/responses/NotFound' }
+
+  /reports/occupancy:
+    get:
+      tags: [reports]
+      summary: Monthly occupancy report per property
+      x-roles: [manager, owner]
+      parameters:
+        - $ref: '#/components/parameters/ReportPropertyId'
+        - $ref: '#/components/parameters/ReportFrom'
+        - $ref: '#/components/parameters/ReportTo'
+      responses:
+        '200':
+          content:
+            application/json:
+              schema:
+                type: object
+                additionalProperties: false
+                required: [items]
+                properties:
+                  items:
+                    type: array
+                    items: { $ref: '#/components/schemas/OccupancyRow' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '422': { $ref: '#/components/responses/Unprocessable' }
+
+  /reports/adr:
+    get:
+      tags: [reports]
+      summary: Monthly ADR report per property
+      x-roles: [manager, owner]
+      parameters:
+        - $ref: '#/components/parameters/ReportPropertyId'
+        - $ref: '#/components/parameters/ReportFrom'
+        - $ref: '#/components/parameters/ReportTo'
+      responses:
+        '200':
+          content:
+            application/json:
+              schema:
+                type: object
+                additionalProperties: false
+                required: [items]
+                properties:
+                  items:
+                    type: array
+                    items: { $ref: '#/components/schemas/RateMetricRow' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+
+  /reports/revpar:
+    get:
+      tags: [reports]
+      summary: Monthly RevPAR report per property
+      x-roles: [manager, owner]
+      parameters:
+        - $ref: '#/components/parameters/ReportPropertyId'
+        - $ref: '#/components/parameters/ReportFrom'
+        - $ref: '#/components/parameters/ReportTo'
+      responses:
+        '200':
+          content:
+            application/json:
+              schema:
+                type: object
+                additionalProperties: false
+                required: [items]
+                properties:
+                  items:
+                    type: array
+                    items: { $ref: '#/components/schemas/RateMetricRow' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+
+  /reports/revenue:
+    get:
+      tags: [reports]
+      summary: Cross-property monthly revenue and grand total
+      x-roles: [owner]
+      parameters:
+        - $ref: '#/components/parameters/ReportFrom'
+        - $ref: '#/components/parameters/ReportTo'
+      responses:
+        '200':
+          content:
+            application/json:
+              schema:
+                type: object
+                additionalProperties: false
+                required: [items, grand_total]
+                properties:
+                  items:
+                    type: array
+                    items: { $ref: '#/components/schemas/RevenueRow' }
+                  grand_total: { type: string }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+
+  /guests:
+    get:
+      tags: [guests]
+      summary: List guest profiles
+      x-roles: [staff, manager, owner]
+      parameters:
+        - name: email
+          in: query
+          schema: { type: string, format: email }
+        - $ref: '#/components/parameters/LimitParam'
+        - $ref: '#/components/parameters/OffsetParam'
+      responses:
+        '200':
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/GuestPage' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+
+  /guests/{guest_id}:
+    get:
+      tags: [guests]
+      summary: Get one guest profile by ID
+      x-roles: [staff, manager, owner]
+      parameters:
+        - name: guest_id
+          in: path
+          required: true
+          schema: { type: integer }
+      responses:
+        '200':
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Guest' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+
+components:
+  securitySchemes:
+    bearerAuth:
+      type: http
+      scheme: bearer
+      bearerFormat: JWT
+
+  parameters:
+    PropertyIdPath:
+      name: property_id
+      in: path
+      required: true
+      schema: { type: integer }
+
+    BookingIdPath:
+      name: booking_id
+      in: path
+      required: true
+      schema: { type: integer }
+
+    LimitParam:
+      name: limit
+      in: query
+      schema: { type: integer, minimum: 1, maximum: 100, default: 25 }
+
+    OffsetParam:
+      name: offset
+      in: query
+      schema: { type: integer, minimum: 0, default: 0 }
+
+    IdempotencyKey:
+      name: Idempotency-Key
+      in: header
+      required: true
+      schema: { type: string, format: uuid }
+
+    ReportPropertyId:
+      name: property_id
+      in: query
+      schema: { type: integer }
+
+    ReportFrom:
+      name: from
+      in: query
+      required: true
+      schema: { type: string, format: date }
+
+    ReportTo:
+      name: to
+      in: query
+      required: true
+      schema: { type: string, format: date }
+
+  responses:
+    Unauthorized:
+      description: Authentication failed or missing token.
+      content:
+        application/json:
+          schema: { $ref: '#/components/schemas/Error' }
+
+    Forbidden:
+      description: Insufficient permissions for requested resource.
+      content:
+        application/json:
+          schema: { $ref: '#/components/schemas/Error' }
+
+    NotFound:
+      description: Resource not found or hidden.
+      content:
+        application/json:
+          schema: { $ref: '#/components/schemas/Error' }
+
+    Conflict:
+      description: State conflict or collision.
+      content:
+        application/json:
+          schema: { $ref: '#/components/schemas/Error' }
+
+    IllegalTransition:
+      description: Illegal booking status transition.
+      content:
+        application/json:
+          schema: { $ref: '#/components/schemas/Error' }
+
+    Unprocessable:
+      description: Semantic validation failed.
+      content:
+        application/json:
+          schema: { $ref: '#/components/schemas/Error' }
+
+    TooManyRequests:
+      description: Rate limit exceeded.
+      content:
+        application/json:
+          schema: { $ref: '#/components/schemas/Error' }
+      headers:
+        Retry-After:
+          schema: { type: integer }
+
+  schemas:
+    Error:
+      type: object
+      additionalProperties: false
+      required: [error]
+      properties:
+        error:
+          type: object
+          additionalProperties: false
+          required: [code, message]
+          properties:
+            code: { type: string }
+            message: { type: string }
+            detail: { type: object }
+            request_id: { type: string }
+
+    PageMeta:
+      type: object
+      additionalProperties: false
+      required: [limit, offset, total]
+      properties:
+        limit: { type: integer }
+        offset: { type: integer }
+        total: { type: integer }
+
+    BookingStatus:
+      type: string
+      enum: [confirmed, checked_in, checked_out, cancelled, no_show]
+
+    PaymentMethod:
+      type: string
+      enum: [card, upi, bank_transfer, cash]
+
+    RoomTypeName:
+      type: string
+      enum: [Standard, Deluxe, Suite]
+
+    Role:
+      type: string
+      enum: [guest, staff, manager, owner]
+
+    RegisterRequest:
+      type: object
+      additionalProperties: false
+      required: [email, password, full_name]
+      properties:
+        email: { type: string, format: email }
+        password: { type: string, minLength: 10, writeOnly: true }
+        full_name: { type: string, minLength: 1, maxLength: 120 }
+        phone: { type: string }
+
+    LoginRequest:
+      type: object
+      additionalProperties: false
+      required: [email, password]
+      properties:
+        email: { type: string, format: email }
+        password: { type: string, writeOnly: true }
+
+    RefreshRequest:
+      type: object
+      additionalProperties: false
+      required: [refresh_token]
+      properties:
+        refresh_token: { type: string }
+
+    TokenPair:
+      type: object
+      additionalProperties: false
+      required: [access_token, refresh_token, token_type, expires_in]
+      properties:
+        access_token: { type: string }
+        refresh_token: { type: string }
+        token_type: { type: string, const: bearer }
+        expires_in: { type: integer }
+
+    Me:
+      type: object
+      additionalProperties: false
+      required: [id, email, full_name, role]
+      properties:
+        id: { type: integer }
+        email: { type: string, format: email }
+        full_name: { type: string }
+        role: { $ref: '#/components/schemas/Role' }
+        property_id: { type: [integer, "null"] }
+
+    Property:
+      type: object
+      additionalProperties: false
+      required: [id, name, city]
+      properties:
+        id: { type: integer }
+        name: { type: string }
+        city: { type: string }
+        stars: { type: integer }
+
+    RoomType:
+      type: object
+      additionalProperties: false
+      required: [name, max_occupancy]
+      properties:
+        name: { $ref: '#/components/schemas/RoomTypeName' }
+        max_occupancy: { type: integer }
+
+    Room:
+      type: object
+      additionalProperties: false
+      required: [id, property_id, room_number, room_type]
+      properties:
+        id: { type: integer }
+        property_id: { type: integer }
+        room_number: { type: string }
+        room_type: { $ref: '#/components/schemas/RoomType' }
+
+    RoomPage:
+      type: object
+      additionalProperties: false
+      required: [items, meta]
+      properties:
+        items:
+          type: array
+          items: { $ref: '#/components/schemas/Room' }
+        meta: { $ref: '#/components/schemas/PageMeta' }
+
+    AvailableRoom:
+      type: object
+      additionalProperties: false
+      required: [room_id, room_number, room_type, nights, total_rate]
+      properties:
+        room_id: { type: integer }
+        room_number: { type: string }
+        room_type: { $ref: '#/components/schemas/RoomType' }
+        nights: { type: integer }
+        total_rate: { type: string }
+
+    AvailabilityResponse:
+      type: object
+      additionalProperties: false
+      required: [property_id, from, to, items]
+      properties:
+        property_id: { type: integer }
+        from: { type: string, format: date }
+        to: { type: string, format: date }
+        items:
+          type: array
+          items: { $ref: '#/components/schemas/AvailableRoom' }
+
+    BookingCreate:
+      type: object
+      additionalProperties: false
+      required: [room_id, check_in, check_out, guests]
+      properties:
+        room_id: { type: integer }
+        check_in: { type: string, format: date }
+        check_out: { type: string, format: date }
+        guests: { type: integer, minimum: 1 }
+        guest_id: { type: integer }
+        deposit: { $ref: '#/components/schemas/PaymentCreate' }
+
+    Booking:
+      type: object
+      additionalProperties: false
+      required: [id, property_id, room_id, guest_id, check_in, check_out, nights, guests, status, total_amount, total_paid, balance]
+      properties:
+        id: { type: integer }
+        property_id: { type: integer }
+        room_id: { type: integer }
+        room_number: { type: string }
+        guest_id: { type: integer }
+        guest_name: { type: string }
+        check_in: { type: string, format: date }
+        check_out: { type: string, format: date }
+        nights: { type: integer }
+        guests: { type: integer }
+        status: { $ref: '#/components/schemas/BookingStatus' }
+        total_amount: { type: string }
+        total_paid: { type: string }
+        balance: { type: string }
+        created_at: { type: string, format: date-time }
+
+    BookingPage:
+      type: object
+      additionalProperties: false
+      required: [items, meta]
+      properties:
+        items:
+          type: array
+          items: { $ref: '#/components/schemas/Booking' }
+        meta: { $ref: '#/components/schemas/PageMeta' }
+
+    PaymentCreate:
+      type: object
+      additionalProperties: false
+      required: [amount, method]
+      properties:
+        amount: { type: string }
+        method: { $ref: '#/components/schemas/PaymentMethod' }
+        reference: { type: string }
+
+    Payment:
+      type: object
+      additionalProperties: false
+      required: [id, booking_id, amount, method, paid_at]
+      properties:
+        id: { type: integer }
+        booking_id: { type: integer }
+        amount: { type: string }
+        method: { $ref: '#/components/schemas/PaymentMethod' }
+        reference: { type: string }
+        paid_at: { type: string, format: date-time }
+
+    ReviewCreate:
+      type: object
+      additionalProperties: false
+      required: [rating]
+      properties:
+        rating: { type: integer, minimum: 1, maximum: 5 }
+        comment: { type: string, maxLength: 2000 }
+
+    Review:
+      type: object
+      additionalProperties: false
+      required: [id, booking_id, rating, created_at]
+      properties:
+        id: { type: integer }
+        booking_id: { type: integer }
+        rating: { type: integer }
+        comment: { type: string }
+        guest_name: { type: string }
+        created_at: { type: string, format: date-time }
+
+    ReviewPage:
+      type: object
+      additionalProperties: false
+      required: [items, meta]
+      properties:
+        items:
+          type: array
+          items: { $ref: '#/components/schemas/Review' }
+        meta: { $ref: '#/components/schemas/PageMeta' }
+
+    OccupancyRow:
+      type: object
+      additionalProperties: false
+      required: [property_id, month, room_nights_available, room_nights_sold, occupancy_pct]
+      properties:
+        property_id: { type: integer }
+        property_name: { type: string }
+        month: { type: string }
+        room_nights_available: { type: integer }
+        room_nights_sold: { type: integer }
+        occupancy_pct: { type: string }
+
+    RateMetricRow:
+      type: object
+      additionalProperties: false
+      required: [property_id, month, value]
+      properties:
+        property_id: { type: integer }
+        property_name: { type: string }
+        month: { type: string }
+        value: { type: string }
+
+    RevenueRow:
+      type: object
+      additionalProperties: false
+      required: [property_id, month, revenue]
+      properties:
+        property_id: { type: integer }
+        property_name: { type: string }
+        month: { type: string }
+        revenue: { type: string }
+
+    Guest:
+      type: object
+      additionalProperties: false
+      required: [id, email, full_name]
+      properties:
+        id: { type: integer }
+        email: { type: string, format: email }
+        full_name: { type: string }
+        phone: { type: string }
+        stay_count: { type: integer }
+
+    GuestPage:
+      type: object
+      additionalProperties: false
+      required: [items, meta]
+      properties:
+        items:
+          type: array
+          items: { $ref: '#/components/schemas/Guest' }
+        meta: { $ref: '#/components/schemas/PageMeta' }
